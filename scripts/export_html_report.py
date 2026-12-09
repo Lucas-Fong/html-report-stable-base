@@ -389,8 +389,10 @@ def sanitize_standalone_html(html: str, preserve_editing: bool = True) -> str:
         flags=re.I,
     )
     def clean_body(match: re.Match[str]) -> str:
-        body = remove_class_tokens(match, {"drawer-open", "edit-mode", "standalone-export"})
-        return body if preserve_editing else add_class_token_to_tag(body, "standalone-export")
+        body = remove_class_tokens(match, {"drawer-open", "edit-mode", "standalone-export", "standalone-html-view"})
+        if preserve_editing:
+            return body
+        return add_class_token_to_tag(add_class_token_to_tag(body, "standalone-export"), "standalone-html-view")
 
     html = re.sub(r'<body\b[^>]*>', clean_body, html, count=1, flags=re.I)
     if preserve_editing:

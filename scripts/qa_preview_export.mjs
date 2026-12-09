@@ -37,6 +37,29 @@ const waitForReady = async () => {
   throw new Error(`preview server did not start: ${logs.join('')}`);
 };
 
+async function checkReopenedEditor(page, container) {
+  const text = page.locator(container).locator('[data-editable-element="text"]').first();
+  const size = await text.evaluate(element => Math.round(parseFloat(getComputedStyle(element).fontSize)) + 6);
+  await text.dispatchEvent('click');
+  await page.locator('#elementFontSize').fill(String(size));
+  if (await text.evaluate(element => element.style.fontSize) !== `${size}px`) {
+    throw new Error('Standalone HTML must rebind the element font size control');
+  }
+  await page.getByRole('button', { name: '重置文本样式' }).click();
+  if (await text.evaluate(element => element.style.fontSize)) {
+    throw new Error('Standalone HTML must rebind reset buttons');
+  }
+
+  await page.getByAltText('独立 HTML 图片资源验收').dispatchEvent('click');
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 5000 }),
+    page.locator('#replaceImageTrigger').click(),
+  ]);
+  await chooser.setFiles(path.join(root, 'qa-export-image.png'));
+  await page.locator('#imageCropDialog').waitFor({ state: 'visible' });
+  await page.locator('#imageCropDialog [data-image-crop-cancel]').first().click();
+}
+
 function pdfPageCount(buffer) {
   return (buffer.toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length;
 }
@@ -50,7 +73,7 @@ function assertStandaloneImageAssets(html, label) {
 try {
   await waitForReady();
   const snapshot = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  const mode = /data-report-mode="([^"]+)"/.exec(snapshot)?.[1];
+  const mode = /<body\b[^>]*\bdata-report-mode="([^"]+)"/.exec(snapshot)?.[1];
   const response = await fetch(`http://127.0.0.1:${port}/api/export`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -77,7 +100,8 @@ try {
     if (fs.readdirSync(path.join(root, 'exports')).some(fileName => fileName.endsWith('.pptx'))) {
       throw new Error('PPT PDF export must not pre-generate a PPTX');
     }
-    const pngEnabled = /"images"\s*:\s*true/.test(snapshot);
+    const pngControl = snapshot.match(/<button\b[^>]*\bid="exportImages"[^>]*>/);
+    const pngEnabled = pngControl && !/\shidden(?:\s|=|>)/.test(pngControl[0]);
     if (pngEnabled) {
       const pngResponse = await fetch(`http://127.0.0.1:${port}/api/export`, {
         method: 'POST',
@@ -91,6 +115,9 @@ try {
       const firstPng = await fetch(`http://127.0.0.1:${port}${pngResult.downloadUrls[0]}`);
       const firstPngBuffer = Buffer.from(await firstPng.arrayBuffer());
       if (!firstPng.ok || firstPngBuffer.readUInt32BE(0) !== 0x89504e47) throw new Error('generated PPT PNG download is unavailable');
+      if (firstPngBuffer.readUInt32BE(16) !== 2880 || firstPngBuffer.readUInt32BE(20) !== 1620) {
+        throw new Error('PPT PNG must capture the 1440×810 canvas at 2× pixel density');
+      }
     }
   }
 
@@ -115,11 +142,15 @@ try {
     previewHint: document.querySelector('[data-preview-export-hint]')?.textContent.trim() || '',
   }));
   if (ui.width !== '320px') throw new Error(`drawer width should be 320px, received ${ui.width}`);
-  if (!ui.previewHint.includes('本地预览服务已连接')) throw new Error(`preview export availability hint is missing: ${JSON.stringify(ui)}`);
-  const pptExportSets = new Set(['downloadHtml,printPdf,exportPpt', 'downloadHtml,exportImages,printPdf']);
-  if (mode === 'ppt' && (!pptExportSets.has(ui.exports.join(',')) || !ui.htmlChoice || !ui.htmlChoiceIsModal)) throw new Error(`PPT export UI contract failed: ${JSON.stringify(ui)}`);
-  if (mode === 'single-page' && ui.exports.join(',') !== 'downloadHtml,downloadLongPng,downloadLongPdf') throw new Error(`single export UI contract failed: ${JSON.stringify(ui)}`);
-  if (mode === 'single-page' && (!ui.htmlChoice || !ui.htmlChoiceIsModal)) throw new Error(`single HTML export modal is missing: ${JSON.stringify(ui)}`);
+  if (ui.exports.length && !ui.previewHint.includes('本地预览服务已连接')) {
+    throw new Error(`preview export availability hint is missing: ${JSON.stringify(ui)}`);
+  }
+  const supported = mode === 'ppt'
+    ? ['downloadHtml', 'exportImages', 'printPdf', 'exportPpt']
+    : ['downloadHtml', 'downloadLongPng', 'downloadLongPdf'];
+  if (ui.exports.some(id => !supported.includes(id)) || !ui.htmlChoice || !ui.htmlChoiceIsModal) {
+    throw new Error(`Invalid ${mode} export controls: ${JSON.stringify(ui)}`);
+  }
   await page.evaluate(async () => {
     const style = document.createElement('link');
     style.rel = 'stylesheet';
@@ -143,7 +174,7 @@ try {
     host.append(image, background);
     await Promise.all([styleLoaded, imageLoaded]);
   });
-  if (mode === 'ppt') {
+  if (mode === 'ppt' && ui.exports.includes('printPdf')) {
     const updatedText = `按钮级PDF验收-${Date.now()}`;
     let postedSnapshot = '';
     await page.route('**/api/export', async route => {
@@ -168,50 +199,52 @@ try {
     if (!jsonMatch || !jsonMatch[1].includes(updatedText)) throw new Error('button PDF export must sync html-pptx-data before submitting the snapshot');
     fs.rmSync(pdfPath, { force: true });
 
-    const pptxDisabled = process.env.HTML_REPORT_SKIP_PPTX === '1' || /"pptx"\s*:\s*false/.test(snapshot);
-    if (!pptxDisabled) {
-      let pptxSnapshot = '';
-      await page.route('**/api/export', async route => {
-        pptxSnapshot = route.request().postData() || '';
-        await route.continue();
-      });
-      const [pptxDownload] = await Promise.all([
-        page.waitForEvent('download', { timeout: 120000 }),
-        page.click('#exportPpt'),
-      ]);
-      const pptxPath = path.join(os.tmpdir(), `html-report-native-${Date.now()}.pptx`);
-      await pptxDownload.saveAs(pptxPath);
-      const pptxBuffer = fs.readFileSync(pptxPath);
-      if (pptxBuffer.byteLength < 1000) throw new Error('generated PPTX download is unavailable');
-      const pptxPayload = JSON.parse(pptxSnapshot || '{}');
-      if (pptxPayload.format !== 'pptx' || pptxPayload.mode !== 'ppt') throw new Error(`button PPTX request used the wrong mode/format: ${pptxSnapshot}`);
-      const entries = execFileSync('unzip', ['-Z1', pptxPath], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
-      const slideXml = entries
-        .filter(entry => /^ppt\/slides\/slide\d+\.xml$/.test(entry))
-        .map(entry => execFileSync('unzip', ['-p', pptxPath, entry], { encoding: 'utf8' }))
-        .join('\n');
-      fs.rmSync(pptxPath, { force: true });
-      if (snapshot.includes('"pptxContractVersion": 2')) {
-        if (!entries.some(entry => /^ppt\/slides\/charts\/chart\d+\.xml$/.test(entry))) {
-          throw new Error('v2 PPTX export must use the native Artifact Tool chart path');
-        }
-        if (!/<a:tbl>/.test(slideXml) || !/typeface="Microsoft YaHei"/.test(slideXml)) {
-          throw new Error('v2 PPTX export must preserve native tables and Microsoft YaHei text');
-        }
+  }
 
-        const unsupportedSnapshot = pptxPayload.html.replace('"chartType": "pie"', '"chartType": "radar"');
-        const unsupportedResponse = await fetch(`http://127.0.0.1:${port}/api/export`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ mode, format: 'pptx', html: unsupportedSnapshot, title: '复杂图表验收' }),
-        });
-        const unsupportedResult = await unsupportedResponse.json();
-        if (unsupportedResponse.ok || !/radar/.test(unsupportedResult.error || '')) {
-          throw new Error(`v2 PPTX export must reject undeclared complex charts: ${JSON.stringify(unsupportedResult)}`);
-        }
+  if (mode === 'ppt' && ui.exports.includes('exportPpt') && process.env.HTML_REPORT_SKIP_PPTX !== '1') {
+    let pptxSnapshot = '';
+    await page.route('**/api/export', async route => {
+      pptxSnapshot = route.request().postData() || '';
+      await route.continue();
+    });
+    const [pptxDownload] = await Promise.all([
+      page.waitForEvent('download', { timeout: 120000 }),
+      page.click('#exportPpt'),
+    ]);
+    const pptxPath = path.join(os.tmpdir(), `html-report-native-${Date.now()}.pptx`);
+    await pptxDownload.saveAs(pptxPath);
+    const pptxBuffer = fs.readFileSync(pptxPath);
+    if (pptxBuffer.byteLength < 1000) throw new Error('generated PPTX download is unavailable');
+    const pptxPayload = JSON.parse(pptxSnapshot || '{}');
+    if (pptxPayload.format !== 'pptx' || pptxPayload.mode !== 'ppt') throw new Error(`button PPTX request used the wrong mode/format: ${pptxSnapshot}`);
+    const entries = execFileSync('unzip', ['-Z1', pptxPath], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+    const slideXml = entries
+      .filter(entry => /^ppt\/slides\/slide\d+\.xml$/.test(entry))
+      .map(entry => execFileSync('unzip', ['-p', pptxPath, entry], { encoding: 'utf8' }))
+      .join('\n');
+    fs.rmSync(pptxPath, { force: true });
+    if (snapshot.includes('"pptxContractVersion": 2')) {
+      if (!entries.some(entry => /^ppt\/slides\/charts\/chart\d+\.xml$/.test(entry))) {
+        throw new Error('v2 PPTX export must use the native Artifact Tool chart path');
+      }
+      if (!/<a:tbl>/.test(slideXml) || !/typeface="Microsoft YaHei"/.test(slideXml)) {
+        throw new Error('v2 PPTX export must preserve native tables and Microsoft YaHei text');
+      }
+
+      const unsupportedSnapshot = pptxPayload.html.replace('"chartType": "pie"', '"chartType": "radar"');
+      const unsupportedResponse = await fetch(`http://127.0.0.1:${port}/api/export`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode, format: 'pptx', html: unsupportedSnapshot, title: '复杂图表验收' }),
+      });
+      const unsupportedResult = await unsupportedResponse.json();
+      if (unsupportedResponse.ok || !/radar/.test(unsupportedResult.error || '')) {
+        throw new Error(`v2 PPTX export must reject undeclared complex charts: ${JSON.stringify(unsupportedResult)}`);
       }
     }
+  }
 
+  if (mode === 'ppt' && ui.exports.includes('downloadHtml')) {
     await page.evaluate(() => {
       if (!document.body.classList.contains('adaptive-mode')) document.getElementById('modeToggle')?.click();
     });
@@ -262,6 +295,7 @@ try {
       switchedToPpt: document.body.classList.contains('ppt-mode') && !document.body.classList.contains('adaptive-mode'),
     }));
     if (!editableModes.editing || !editableModes.switchedToPpt) throw new Error(`editable standalone controls did not enter edit and switch browse mode: ${JSON.stringify(editableModes)}`);
+    await checkReopenedEditor(editableStandalone, '.slide.active-slide');
 
     const viewStandalone = await browser.newPage({ viewport: { width: 744, height: 756 } });
     await viewStandalone.goto(pathToFileURL(viewPath).href);
@@ -282,12 +316,16 @@ try {
     await viewStandalone.click('#standaloneBrowseToggle');
     const switchedBackToAdaptive = await viewStandalone.evaluate(() => document.body.classList.contains('adaptive-mode'));
     if (!switchedBackToAdaptive) throw new Error('view-only standalone HTML could not return to adaptive browsing');
+    await viewStandalone.emulateMedia({ media: 'print' });
+    if (await viewStandalone.locator('#standaloneBrowseToggle').isVisible() || await viewStandalone.locator('#nav').isVisible()) {
+      throw new Error('browser print must hide view-only navigation and the browse-mode toggle');
+    }
     await editableStandalone.close();
     await viewStandalone.close();
     fs.rmSync(editablePath, { force: true });
     fs.rmSync(viewPath, { force: true });
   }
-  if (mode === 'single-page') {
+  if (mode === 'single-page' && ui.exports.includes('downloadHtml')) {
     await page.click('#downloadHtml');
     const [editableDownload] = await Promise.all([
       page.waitForEvent('download'),
@@ -298,6 +336,12 @@ try {
     const editableHtml = fs.readFileSync(editablePath, 'utf8');
     if (!editableHtml.includes('id="styleDrawer"') || /id="styleDrawer"[^>]*hidden/.test(editableHtml)) throw new Error('single editable HTML export lost the editor entry');
     assertStandaloneImageAssets(editableHtml, 'single editable HTML export');
+    const reopened = await browser.newPage({ offline: true, viewport: { width: 1440, height: 810 } });
+    await reopened.goto(pathToFileURL(editablePath).href);
+    await reopened.locator('#drawerToggle').click();
+    await reopened.locator('#editToggle').click();
+    await checkReopenedEditor(reopened, '#report');
+    await reopened.close();
     await page.click('#downloadHtml');
     const [viewDownload] = await Promise.all([
       page.waitForEvent('download'),

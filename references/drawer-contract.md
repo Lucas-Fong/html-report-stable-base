@@ -115,3 +115,16 @@ Browser-downloaded HTML filenames use the first visible report/cover H1. Replace
 - Both modes use an HTML-export modal outside the drawer after the local-preview-service check. `保留编辑` retains the editor entry point; `仅查看` removes editor controls. PPT view-only output keeps a standalone PPT/adaptive browse toggle. PPT footer uses `HTML / PDF / PPTX`; single-page footer uses `HTML / 图片 / PDF`; every format is created only after the user clicks a button in the local preview service.
 - `scripts/start_html_report_preview.mjs <report-dir> <port>` exposes `POST /api/export`, accepting `{mode, format, html, title}`. It receives an edited DOM snapshot, creates the requested file in `exports/`, and returns a download URL.
 - When opened with `file://`, do not export or use browser print as a fallback. Explain that the report must be opened through the localhost preview URL before exporting any format.
+
+
+## Shared PPT shell
+
+The canonical PPT markup and browsing runtime live in `assets/template/html-report-ppt-base.html`. The shared editor owns export button binding, inlining assets, and cleaning the snapshot before serialization.
+
+A downstream PPT renderer calls `compose_ppt_shell(html, delivery)` from `scripts/compose_report_shell.py`. It provides these slots in its template.
+
+- `<!-- report-ppt-styles -->` and `<!-- report-ppt-editor -->` in the document head.
+- `<!-- report-ppt-controls -->` before the report's `main#deck`.
+- `<!-- report-ppt-runtime -->` after the deck and its `html-pptx-data` JSON.
+
+The calling template supplies the 1440×810 slide layout, theme tokens, and slide data. Keep its styles scoped to the report and its own theme overrides. Verify both downloaded HTML modes in a new offline tab. The editable file must reopen the drawer, expand a group, switch browsing modes, and navigate pages. The view-only file must keep browsing and navigation. Image and PDF captures use the fixed PPT canvas.

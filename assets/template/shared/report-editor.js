@@ -477,17 +477,17 @@
       return titleList.includes(title);
     });
     const content = group?.querySelector(':scope > .control-group-content') || group;
-    if (!content || content.querySelector(':scope > .group-reset-btn')) return;
-    const button = document.createElement('button');
+    if (!content) return;
+    const button = content.querySelector(':scope > .group-reset-btn') || document.createElement('button');
     button.type = 'button';
     button.className = 'group-reset-btn edit-only';
     button.textContent = label;
-    button.addEventListener('click', event => {
+    button.onclick = event => {
       event.preventDefault();
       event.stopPropagation();
       onReset();
-    });
-    content.appendChild(button);
+    };
+    if (!button.parentElement) content.appendChild(button);
   }
 
   function initResetButtons() {
@@ -898,8 +898,7 @@
 
   function bindGlobalControls() {
     document.querySelectorAll('[data-global-var]').forEach(input => {
-      if (input.dataset.globalControlInitialized === 'true') return;
-      input.addEventListener('input', () => {
+      input.oninput = () => {
         if (!editModeEnabled()) return;
         const unit = input.dataset.unit ?? (input.dataset.globalVar === '--body-line-height' ? '' : 'px');
         document.documentElement.style.setProperty(input.dataset.globalVar, `${input.value}${unit}`);
@@ -907,19 +906,17 @@
         const out = document.querySelector(`[data-global-out="${input.dataset.globalVar}"]`);
         if (out) out.textContent = input.value;
         window.dispatchEvent(new Event('resize'));
-      });
-      input.dataset.globalControlInitialized = 'true';
+      };
     });
     const fontFamily = document.getElementById('fontFamily');
-    if (fontFamily?.dataset.globalControlInitialized === 'true') return;
+    if (!fontFamily) return;
     const applyFontFamily = event => {
       if (!editModeEnabled()) return;
       document.documentElement.style.setProperty('--font-family', event.target.value.replace(/\s*\n\s*/g, ' ').trim());
       document.body.classList.add('global-font-active');
     };
-    fontFamily?.addEventListener('input', applyFontFamily);
-    fontFamily?.addEventListener('change', applyFontFamily);
-    if (fontFamily) fontFamily.dataset.globalControlInitialized = 'true';
+    fontFamily.oninput = applyFontFamily;
+    fontFamily.onchange = applyFontFamily;
   }
 
   function buildSectionNav() {
@@ -1023,12 +1020,11 @@
   function bindElementControls() {
     Object.keys(STYLE_CONTROLS).forEach(id => {
       const input = document.getElementById(id);
-      if (!input || input.dataset.elementControlInitialized === 'true') return;
-      input.addEventListener(input.tagName === 'SELECT' ? 'change' : 'input', () => applyElementStyle(input));
-      input.dataset.elementControlInitialized = 'true';
+      if (!input) return;
+      const eventProperty = input.tagName === 'SELECT' ? 'onchange' : 'oninput';
+      input[eventProperty] = () => applyElementStyle(input);
     });
     document.querySelectorAll('[data-color-target]').forEach(input => {
-      if (input.dataset.colorHexInitialized === 'true') return;
       const applyHexColor = () => {
         if (!editModeEnabled() || !selectedElement) return;
         const raw = input.value.trim();
@@ -1043,9 +1039,8 @@
         input.value = hex.toUpperCase();
         applyElementStyle(colorInput);
       };
-      input.addEventListener('input', applyHexColor);
-      input.addEventListener('change', applyHexColor);
-      input.dataset.colorHexInitialized = 'true';
+      input.oninput = applyHexColor;
+      input.onchange = applyHexColor;
     });
     bindChartDataControls();
     bindRecognitionControls();
@@ -1076,8 +1071,8 @@
 
   function bindRecognitionControls() {
     const pick = document.getElementById('pickRecognitionElement');
-    if (pick && pick.dataset.recognitionPickInitialized !== 'true') {
-      pick.addEventListener('click', event => {
+    if (pick) {
+      pick.onclick = event => {
         event.preventDefault();
         event.stopPropagation();
         if (!editModeEnabled()) {
@@ -1085,34 +1080,30 @@
           return;
         }
         setRecognitionPickMode(!recognitionPickMode);
-      });
-      pick.dataset.recognitionPickInitialized = 'true';
+      };
     }
     document.querySelectorAll('[data-recognition-type]').forEach(button => {
-      if (button.dataset.recognitionTypeInitialized === 'true') return;
-      button.addEventListener('click', event => {
+      button.onclick = event => {
         event.preventDefault();
         event.stopPropagation();
         applyRecognitionType(button.dataset.recognitionType);
-      });
-      button.dataset.recognitionTypeInitialized = 'true';
+      };
     });
   }
 
   function bindChartDataControls() {
     const button = document.getElementById('applyChartData');
-    if (!button || button.dataset.chartDataInitialized === 'true') return;
-    button.addEventListener('click', event => {
+    if (!button) return;
+    button.onclick = event => {
       event.preventDefault();
       applyChartDataEditor();
-    });
-    button.dataset.chartDataInitialized = 'true';
+    };
   }
 
   function bindDeleteControl() {
     const button = document.getElementById('deleteSelectedElement');
-    if (!button || button.dataset.deleteControlInitialized === 'true') return;
-    button.addEventListener('click', () => {
+    if (!button) return;
+    button.onclick = () => {
       if (!editModeEnabled() || !selectedElement) return;
       const element = selectedElement;
       if (!window.confirm('确定删除当前元素吗？')) return;
@@ -1120,8 +1111,7 @@
       element.remove();
       window.syncDeckJsonFromDom?.();
       window.dispatchEvent(new Event('resize'));
-    });
-    button.dataset.deleteControlInitialized = 'true';
+    };
   }
 
   function setImageReplacementStatus(message, kind = '') {
@@ -1356,21 +1346,19 @@
   function bindImageReplacementControl() {
     const trigger = document.getElementById('replaceImageTrigger');
     const input = document.getElementById('replaceImageInput');
-    if (trigger && input && trigger.dataset.imageReplacementInitialized !== 'true') {
-      trigger.addEventListener('click', event => {
+    if (!input) return;
+    if (trigger) {
+      trigger.onclick = event => {
         event.preventDefault();
         if (!selectedImageForReplacement()) return;
         input.click();
-      });
-      trigger.dataset.imageReplacementInitialized = 'true';
+      };
     }
-    if (!input || input.dataset.imageReplacementInitialized === 'true') return;
-    input.addEventListener('change', async () => {
+    input.onchange = async () => {
       const [file] = input.files || [];
       input.value = '';
       await openImageCropper(file);
-    });
-    input.dataset.imageReplacementInitialized = 'true';
+    };
   }
 
   function canInlineStandaloneUrl(value) {
@@ -1488,64 +1476,59 @@
     }, 1500);
   }
 
-  async function downloadStandaloneHtml(preserveEditing = false) {
-    if (!requirePreviewService()) return false;
+  function cloneReportForExport() {
     selectElement(null);
     const clone = document.documentElement.cloneNode(true);
     removeHiddenPagesFromClone(clone);
+    restoreAccordionMarkupForStandalone(clone);
     clone.querySelector('#imageCropDialog')?.remove();
+    clone.querySelector('#imageCropDialogStyles')?.remove();
     clone.querySelectorAll('[contenteditable]').forEach(element => element.removeAttribute('contenteditable'));
     clone.querySelectorAll('.selected-element, .selected-box, .selected-col').forEach(element => {
       element.classList.remove('selected-element', 'selected-box', 'selected-col');
     });
-    restoreAccordionMarkupForStandalone(clone);
+    if (!isSinglePageMode()) clone.querySelector('#nav')?.replaceChildren();
+    clone.querySelector('body')?.classList.remove(
+      'drawer-open', 'edit-mode', 'preview-export-dialog-open', 'export-dialog-open',
+    );
+    clone.querySelector('#styleDrawer')?.classList.remove('open');
+    clone.querySelector('#htmlExportChoice')?.setAttribute('hidden', '');
+    clone.querySelector('#previewExportRequired')?.setAttribute('hidden', '');
+    return clone;
+  }
+
+  function setExportEditorVisibility(clone, visible) {
+    clone.querySelectorAll('#styleDrawer, #drawerToggle').forEach(element => {
+      element.toggleAttribute('hidden', !visible);
+      if (visible) element.removeAttribute('aria-hidden');
+      else element.setAttribute('aria-hidden', 'true');
+      element.style.display = visible ? '' : 'none';
+    });
+  }
+
+  async function downloadStandaloneHtml(preserveEditing = false) {
+    if (!requirePreviewService()) return false;
+    const clone = cloneReportForExport();
     const body = clone.querySelector('body');
-    body?.classList.remove('drawer-open', 'edit-mode', 'preview-export-dialog-open');
-    body?.classList.remove('export-dialog-open');
-    if (!preserveEditing) body?.classList.add('standalone-export');
-    const drawer = clone.querySelector('#styleDrawer');
-    drawer?.classList.remove('open');
-    const toggle = clone.querySelector('#drawerToggle');
-    const choice = clone.querySelector('#htmlExportChoice');
-    choice?.setAttribute('hidden', '');
-    const previewExportRequired = clone.querySelector('#previewExportRequired');
-    previewExportRequired?.setAttribute('hidden', '');
-    if (!preserveEditing) {
-      drawer?.setAttribute('hidden', '');
-      if (drawer) drawer.style.display = 'none';
-      toggle?.setAttribute('hidden', '');
-      if (toggle) toggle.style.display = 'none';
-    } else {
-      drawer?.removeAttribute('hidden');
-      if (drawer) drawer.style.display = '';
-      toggle?.removeAttribute('hidden');
-      if (toggle) toggle.style.display = '';
-    }
-    // Do not introduce an async hop when assets are already inlined: browsers otherwise
-    // may no longer treat the save action as initiated by the user's click.
+    body?.classList.toggle('standalone-export', !preserveEditing);
+    body?.classList.toggle('standalone-html-view', !preserveEditing);
+    setExportEditorVisibility(clone, preserveEditing);
     await inlineStandaloneAssets(clone);
     triggerStandaloneHtmlDownload(clone.outerHTML, htmlExportFileName());
     return true;
   }
 
   function exportSnapshotHtml(syncPptxData = false) {
-    selectElement(null);
     if (syncPptxData) window.syncDeckJsonFromDom?.();
-    const clone = document.documentElement.cloneNode(true);
-    removeHiddenPagesFromClone(clone);
-    clone.querySelector('#imageCropDialog')?.remove();
-    clone.querySelectorAll('[contenteditable]').forEach(element => element.removeAttribute('contenteditable'));
-    clone.querySelectorAll('.selected-element, .selected-box, .selected-col').forEach(element => {
-      element.classList.remove('selected-element', 'selected-box', 'selected-col');
-    });
+    const clone = cloneReportForExport();
     const body = clone.querySelector('body');
-    body?.classList.remove('drawer-open', 'edit-mode', 'preview-export-dialog-open');
     body?.classList.add('standalone-export');
-    const drawer = clone.querySelector('#styleDrawer');
-    drawer?.setAttribute('hidden', '');
-    const toggle = clone.querySelector('#drawerToggle');
-    toggle?.setAttribute('hidden', '');
-    clone.querySelector('#previewExportRequired')?.setAttribute('hidden', '');
+    body?.classList.remove('standalone-html-view');
+    if (body?.dataset.reportMode === 'ppt') {
+      body.classList.remove('adaptive-mode');
+      body.classList.add('ppt-mode');
+    }
+    setExportEditorVisibility(clone, false);
     return '<!doctype html>\n' + clone.outerHTML;
   }
 
@@ -1560,12 +1543,20 @@
     document.body.classList.toggle('preview-export-dialog-open', open);
   }
 
+  function reportExportButtons() {
+    return [...document.querySelectorAll('.export-actions button[data-export-format]:not([hidden])')];
+  }
+
   function refreshPreviewExportHint() {
     const ready = previewServiceAvailable();
+    const formats = reportExportButtons().map(button => ({
+      html: '独立 HTML', png: '图片', pdf: 'PDF', pptx: 'PPTX',
+    })[button.dataset.exportFormat]);
     document.querySelectorAll('[data-preview-export-hint]').forEach(hint => {
       hint.textContent = ready
-        ? '本地预览服务已连接，可导出独立 HTML、图片、PDF 和 PPTX。'
-        : '导出独立 HTML、图片、PDF 和 PPTX 前，请通过本地预览服务地址打开报告。';
+        ? `本地预览服务已连接，可导出${formats.join('、')}。`
+        : `导出${formats.join('、')}前，请通过本地预览服务地址打开报告。`;
+      hint.hidden = formats.length === 0;
       hint.classList.toggle('is-ready', ready);
     });
   }
@@ -1579,29 +1570,49 @@
     return false;
   }
 
-  function bindPreviewExportRequiredDialog() {
-    const dialog = document.getElementById('previewExportRequired');
-    if (dialog && dialog.dataset.previewExportRequiredInitialized !== 'true') {
-      dialog.querySelectorAll('[data-preview-export-required-close]').forEach(button => {
-        button.addEventListener('click', () => setPreviewExportRequiredOpen(false));
+  function bindExportControls() {
+    const previewRequired = document.getElementById('previewExportRequired');
+    if (previewRequired) {
+      previewRequired.querySelectorAll('[data-preview-export-required-close]').forEach(button => {
+        button.onclick = () => setPreviewExportRequiredOpen(false);
       });
-      dialog.addEventListener('click', event => {
-        if (event.target === dialog) setPreviewExportRequiredOpen(false);
-      });
-      dialog.dataset.previewExportRequiredInitialized = 'true';
+      previewRequired.onclick = event => {
+        if (event.target === previewRequired) setPreviewExportRequiredOpen(false);
+      };
     }
+    const choice = document.getElementById('htmlExportChoice');
+    const setChoiceOpen = open => {
+      choice.toggleAttribute('hidden', !open);
+      document.body.classList.toggle('export-dialog-open', open);
+    };
+    if (choice) {
+      choice.querySelectorAll('[data-html-export-mode]').forEach(button => {
+        button.onclick = () => {
+          if (!requirePreviewService()) return;
+          setChoiceOpen(false);
+          downloadStandaloneHtml(button.dataset.htmlExportMode === 'editable');
+        };
+      });
+      choice.querySelector('[data-html-export-cancel]').onclick = () => setChoiceOpen(false);
+      choice.onclick = event => { if (event.target === choice) setChoiceOpen(false); };
+    }
+    reportExportButtons().forEach(button => {
+      button.onclick = () => {
+        const { exportFormat } = button.dataset;
+        if (exportFormat !== 'html') return requestInstantExport(exportFormat);
+        if (requirePreviewService()) {
+          if (choice) setChoiceOpen(true);
+          else return downloadStandaloneHtml(false);
+        }
+      };
+    });
     refreshPreviewExportHint();
   }
 
   async function requestInstantExport(format) {
-    if (!requirePreviewService()) return false;
-    const buttons = [...document.querySelectorAll(`[data-export-format="${format}"], #printPdf, #exportPpt, #downloadLongPng, #downloadLongPdf`)];
-    const activeButtons = buttons.filter(button => (
-      button.matches(`[data-export-format="${format}"]`) ||
-      (format === 'pdf' && button.matches('#printPdf, #downloadLongPdf')) ||
-      (format === 'pptx' && button.matches('#exportPpt')) ||
-      (format === 'png' && button.matches('#downloadLongPng'))
-    ));
+    const buttons = reportExportButtons();
+    const activeButtons = buttons.filter(button => button.dataset.exportFormat === format);
+    if (!activeButtons.length || !requirePreviewService()) return false;
     const originalLabels = new Map(activeButtons.map(button => [button, button.textContent]));
     buttons.forEach(button => { button.disabled = true; });
     activeButtons.forEach(button => { button.textContent = format === 'png' ? '生成图片中…' : '导出中…'; });
@@ -1637,15 +1648,6 @@
     }
   }
 
-  function bindLongExportDownloads() {
-    ['downloadLongPng', 'downloadLongPdf'].forEach(id => {
-      const button = document.getElementById(id);
-      if (!button || button.dataset.longExportInitialized === 'true') return;
-      button.addEventListener('click', () => requestInstantExport(id === 'downloadLongPng' ? 'png' : 'pdf'));
-      button.dataset.longExportInitialized = 'true';
-    });
-  }
-
   function init() {
     initAccordionGroups();
     recognizeReportElements();
@@ -1656,7 +1658,7 @@
     bindElementControls();
     bindDeleteControl();
     bindImageReplacementControl();
-    bindPreviewExportRequiredDialog();
+    bindExportControls();
     refreshElementControls();
     refreshDataGroupAvailability();
     window.setTimeout(applyStoredChartOptions, 0);
@@ -1667,9 +1669,6 @@
       setSectionNavStyle(currentSectionNavStyle());
       refreshSectionNavActiveState();
       refreshSinglePageVisibilityControl();
-      const download = document.getElementById('downloadHtml');
-      if (download && !document.getElementById('htmlExportChoice')) download.onclick = downloadStandaloneHtml;
-      bindLongExportDownloads();
     }
   }
 

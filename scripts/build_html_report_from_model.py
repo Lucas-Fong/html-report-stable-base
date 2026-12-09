@@ -11,6 +11,8 @@ from collections import Counter
 from html import escape
 from pathlib import Path
 
+from compose_report_shell import configure_export_controls, inline_shared_editor
+
 
 VALID_MODES = {"single-page", "ppt"}
 PPTX_OBJECT_TYPES = {"text", "shape", "table", "chart", "image"}
@@ -143,23 +145,6 @@ def insert_before_last(marker: str, insertion: str, text: str, label: str) -> st
     return head + insertion + marker + tail
 
 
-def inline_shared_editor(html: str, template: Path) -> str:
-    source = template.parent / "shared"
-    if not source.exists():
-        raise SystemExit(f"template shared editor is missing: {source}")
-    css = read_text(source / "report-editor.css")
-    js = read_text(source / "report-editor.js")
-    html = html.replace(
-        '<link rel="stylesheet" href="shared/report-editor.css">',
-        f'<style data-inline-asset="shared/report-editor.css">\n{css}\n  </style>',
-    )
-    html = html.replace(
-        '<script src="shared/report-editor.js" defer></script>',
-        f'<script data-inline-asset="shared/report-editor.js">\n{js}\n  </script>',
-    )
-    return html
-
-
 def model_requires_echarts(model: dict) -> bool:
     """Keep the current runtime unless a PPT model explicitly opts out safely."""
     if model.get("requiresEcharts") is not False:
@@ -223,6 +208,8 @@ def main() -> int:
         html = insert_before_last("</body>", f'  <script data-report-post-script>\n{post_script}\n  </script>\n', html, "closing body tag")
 
     html = remove_unused_echarts(html, model, mode)
+    if isinstance(model.get("delivery"), dict):
+        html = configure_export_controls(html, model["delivery"])
     html = inline_shared_editor(html, args.template)
     write_text(args.out, html)
     if args.assets:

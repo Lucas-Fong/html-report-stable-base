@@ -383,7 +383,7 @@
         <h4>导出</h4>
       </div>
       <div class="export-actions">
-        <button id="downloadHtml" type="button">HTML</button>
+        <button id="downloadHtml" data-export-format="html" type="button">HTML</button>
         <button id="downloadLongPng" type="button" data-export-format="png">图片</button>
         <button id="downloadLongPdf" type="button" data-export-format="pdf">PDF</button>
       </div>
@@ -469,24 +469,6 @@
     window.addEventListener('load', () => {
       window.HTMLReportEditor?.buildSectionNav?.();
       window.HTMLReportEditor?.refreshTypographyLabels?.();
-      const htmlExportChoice = document.getElementById('htmlExportChoice');
-      const setHtmlExportChoiceOpen = open => {
-        htmlExportChoice.toggleAttribute('hidden', !open);
-        document.body.classList.toggle('export-dialog-open', open);
-      };
-      document.getElementById('downloadHtml').onclick = () => {
-        if (!window.HTMLReportEditor?.requirePreviewService?.()) return;
-        setHtmlExportChoiceOpen(true);
-      };
-      document.querySelectorAll('[data-html-export-mode]').forEach(button => {
-        button.onclick = () => {
-          if (!window.HTMLReportEditor?.requirePreviewService?.()) return;
-          setHtmlExportChoiceOpen(false);
-          window.HTMLReportEditor?.downloadStandaloneHtml?.(button.dataset.htmlExportMode === 'editable');
-        };
-      });
-      document.querySelector('[data-html-export-cancel]').onclick = () => setHtmlExportChoiceOpen(false);
-      htmlExportChoice.onclick = event => { if (event.target === htmlExportChoice) setHtmlExportChoiceOpen(false); };
     });
   </script>
 </body>
